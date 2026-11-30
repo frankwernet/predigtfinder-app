@@ -3034,11 +3034,22 @@ return 'Ergebnis gesendet';      })();
       return;
     }
 
+    final suchmuster = <int, RegExp>{
+      for (final index in aktiveIndizes)
+        index: RegExp(
+          r'(?<![\p{L}\p{M}\p{N}_])' +
+              RegExp.escape(begriffe[index]) +
+              r'(?![\p{L}\p{M}\p{N}_])',
+          caseSensitive: false,
+          unicode: true,
+        ),
+    };
+
     bool passt(String inhalt) {
       final text = inhalt.toLowerCase();
 
       final werte = aktiveIndizes
-          .map((i) => text.contains(begriffe[i]))
+          .map((i) => suchmuster[i]!.hasMatch(text))
           .toList();
 
       if (werte.length == 1) return werte.first;
@@ -3066,20 +3077,10 @@ return 'Ergebnis gesendet';      })();
     }
 
     int zaehleTreffer(String inhalt) {
-      final text = inhalt.toLowerCase();
       var gesamt = 0;
 
       for (final index in aktiveIndizes) {
-        final begriff = begriffe[index];
-        var position = 0;
-
-        while (true) {
-          final gefunden = text.indexOf(begriff, position);
-          if (gefunden < 0) break;
-
-          gesamt++;
-          position = gefunden + begriff.length;
-        }
+        gesamt += suchmuster[index]!.allMatches(inhalt).length;
       }
 
       return gesamt;
@@ -3107,6 +3108,8 @@ return 'Ergebnis gesendet';      })();
       'in ${predigtTexte.length} geladenen Predigttexten',
     );
 
+    FocusManager.instance.primaryFocus?.unfocus();
+
     setState(() {
       suchTrefferzahlen
         ..clear()
@@ -3117,6 +3120,7 @@ return 'Ergebnis gesendet';      })();
         ..addAll(ergebnisse);
 
       sucheAktiv = true;
+      suchmenueAnzeigen = false;
       markierteDatei = null;
       videoAnsichtAnzeigen = false;
       predigtVorschauAnzeigen = false;
