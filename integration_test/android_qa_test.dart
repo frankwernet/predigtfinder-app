@@ -110,7 +110,8 @@ void main() {
     await search('Gott', second: 'Jesus');
     await search('qaunauffindbarxzzq');
 
-    final play = find.byTooltip('Video auf YouTube ansehen');
+    final play = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == 'Video auf YouTube ansehen');
     expect(play, findsWidgets);
     expect(tester.widget<IconButton>(play.first).onPressed, isNotNull);
     await tester.tap(find.byTooltip('Kontakt'));
