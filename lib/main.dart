@@ -13,6 +13,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'predigtfinder_config.dart';
 import 'predigt_katalog.dart';
+import 'zentraler_abgleich_dialog.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -381,6 +382,11 @@ class _OneDriveTestPageState extends State<OneDriveTestPage>
               onTap: () => Navigator.pop(dialogContext, 'pin'),
             ),
             ListTile(
+              leading: const Icon(Icons.sync),
+              title: const Text('Zentrale Neusynchronisierung auslösen'),
+              onTap: () => Navigator.pop(dialogContext, 'zentralerAbgleich'),
+            ),
+            ListTile(
               leading: const Icon(Icons.bar_chart),
               title: const Text('App-Statistik'),
               onTap: () => Navigator.pop(dialogContext, 'statistik'),
@@ -406,6 +412,9 @@ class _OneDriveTestPageState extends State<OneDriveTestPage>
     switch (auswahl) {
       case 'pin':
         await adminPinAendern();
+        break;
+      case 'zentralerAbgleich':
+        if (adminAngemeldet) await zeigeZentralenAbgleich(context, adminSpeicher);
         break;
       case 'statistik':
         await showDialog<void>(

@@ -17,11 +17,15 @@ For help getting started with Flutter development, view the
 samples, guidance on mobile development, and a full API reference.
 ## Zentrale Neusynchronisierung
 
-Im Datenrepository `frankwernet/predigtfinder` die Datei `predigten.json`
-bearbeiten. Für einen vollständigen Neuabgleich den Wert `sync_revision` auf
-oberster Ebene ergänzen oder erhöhen. Beim ersten Anstoß ist der Wert `1`.
-Bei späteren Anstößen die zuletzt veröffentlichte Zahl um eins erhöhen.
-Textdateien und Verzeichnis zusammen veröffentlichen.
+Im Admin-Menü **Zentrale Neusynchronisierung auslösen** wählen und den
+Vorgang bestätigen. Dafür einen GitHub Fine-grained Personal Access Token
+für das Datenrepository `frankwernet/predigtfinder` mit der
+Repository-Berechtigung **Contents: Read and write** verwenden.
+Die App kann den Token auf Wunsch im geschützten Gerätespeicher ablegen.
+
+Die App erhöht `sync_revision` in `predigten.json` auf dem Branch `main`.
+Sobald GitHub Pages die neue Revision ausliefert, können die Geräte sie
+abrufen.
 
 Die App prüft beim Start, bei Rückkehr in den Vordergrund und alle 30 Minuten
 bei laufender App. Während eine Predigt angezeigt wird, wartet der Abgleich
