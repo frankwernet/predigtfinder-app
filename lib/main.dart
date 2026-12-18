@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'predigtfinder_config.dart';
+import 'predigt_katalog.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -44,7 +45,12 @@ class OneDriveTestPage extends StatefulWidget {
   State<OneDriveTestPage> createState() => _OneDriveTestPageState();
 }
 
-class _OneDriveTestPageState extends State<OneDriveTestPage> {
+class _OneDriveTestPageState extends State<OneDriveTestPage>
+    with WidgetsBindingObserver {
+  int _syncRevision = 0;
+  bool _katalogAbgeglichen = false;
+  bool _startdatenBereit = false;
+  bool _aktualisierungAktiv = false;
   bool suchmenueAnzeigen = false;
   final List<String> predigtDateien = [];
   final ScrollController predigtScrollController = ScrollController();
@@ -518,6 +524,7 @@ class _OneDriveTestPageState extends State<OneDriveTestPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     githubKonfigurationsTimer?.cancel();
 
     suchfeld1.dispose();
@@ -813,11 +820,22 @@ class _OneDriveTestPageState extends State<OneDriveTestPage> {
 
   Future<void> _letzterSpeichervorgang = Future.value();
 
-  Future<void> speicherePredigtenLokal() {
+  Future<void> speicherePredigtenLokal() => _speicherePredigtBestand(
+    predigtTexte, videoDateinamen, _syncRevision, _katalogAbgeglichen,
+  );
+
+  Future<void> _speicherePredigtBestand(
+    Map<String, String> texte,
+    Map<String, String> videos,
+    int revision,
+    bool katalogAbgeglichen,
+  ) {
     final snapshot = <String, dynamic>{
       'version': 1,
-      'predigtTexte': Map<String, String>.from(predigtTexte),
-      'videoDateinamen': Map<String, String>.from(videoDateinamen),
+      'syncRevision': revision,
+      'katalogAbgeglichen': katalogAbgeglichen,
+      'predigtTexte': Map<String, String>.from(texte),
+      'videoDateinamen': Map<String, String>.from(videos),
       'predigtDatum': predigtDatum.map(
         (dateiname, datum) => MapEntry(
           dateiname,
@@ -911,148 +929,61 @@ class _OneDriveTestPageState extends State<OneDriveTestPage> {
   }
 
   Future<void> synchronisiereVonGitHub() async {
-    if (automatischeSynchronisierungAktiv) {
-      debugPrint('PREDIGTFINDER GITHUB: Synchronisierung läuft bereits');
-      return;
-    }
-
-    setState(() {
-      automatischeSynchronisierungAktiv = true;
-    });
-
+    if (automatischeSynchronisierungAktiv) return;
+    setState(() => automatischeSynchronisierungAktiv = true);
+    final client = http.Client();
     try {
       const basis = 'https://frankwernet.github.io/predigtfinder';
-
-      final antwort = await http
-          .get(Uri.parse('$basis/predigten.json'))
-          .timeout(const Duration(seconds: 30));
-
-      if (antwort.statusCode != 200) {
-        throw Exception('GitHub HTTP ${antwort.statusCode}');
-      }
-
-      final daten = jsonDecode(utf8.decode(antwort.bodyBytes));
-
-      if (daten is! Map || daten['predigten'] is! List) {
-        throw const FormatException('Ungültiges Predigtverzeichnis');
-      }
-
-      final eintraege = daten['predigten'] as List;
-      final neueTexte = <String, String>{};
-      final neueVideos = <String, String>{};
-      final fehler = <String>[];
-
-      if (mounted) {
-        setState(() {
-          githubSyncGesamt = eintraege.length;
-          githubSyncVerarbeitet = 0;
-        });
-      }
-
-      for (final eintrag in eintraege) {
-        try {
-          if (eintrag is! Map) {
-            throw const FormatException('Ungültiger Eintrag');
-          }
-
-          final name = eintrag['datei'];
-          final video = eintrag['video'];
-
-          if (name is! String ||
-              !name.toLowerCase().endsWith('.txt') ||
-              name.contains('/') ||
-              name.contains(r'\') ||
-              video is! String ||
-              !video.toLowerCase().endsWith('.mp4')) {
-            throw const FormatException('Ungültiger Datei- oder Videoname');
-          }
-
-          // Bereits gespeicherte Predigten nicht erneut herunterladen.
-          if (predigtTexte.containsKey(name) &&
-              predigtTexte[name]!.trim().isNotEmpty &&
-              videoDateinamen[name] == video) {
-            continue;
-          }
-          final url = Uri.parse('$basis/texte/${Uri.encodeComponent(name)}')
-              .replace(
-                queryParameters: {
-                  'v': DateTime.now().millisecondsSinceEpoch.toString(),
-                },
-              );
-
-          final textAntwort = await http
-              .get(url)
-              .timeout(const Duration(seconds: 30));
-
-          if (textAntwort.statusCode != 200) {
-            throw Exception('HTTP ${textAntwort.statusCode}');
-          }
-
-          final inhalt = utf8.decode(textAntwort.bodyBytes);
-
-          if (inhalt.trim().isEmpty) {
-            throw const FormatException('Leerer Predigttext');
-          }
-
-          final ersteZeile = inhalt
-              .split(RegExp(r'\r?\n'))
-              .first
-              .replaceFirst('\uFEFF', '')
-              .trim();
-
-          if (ersteZeile != video) {
-            throw const FormatException('Videozuordnung stimmt nicht');
-          }
-
-          neueTexte[name] = inhalt;
-          neueVideos[name] = video;
-        } catch (e) {
-          fehler.add('${eintrag is Map ? eintrag['datei'] : '?'}: $e');
-        } finally {
-          if (mounted) {
-            setState(() {
-              githubSyncVerarbeitet++;
-            });
-          }
+      final parameter = {'v': DateTime.now().millisecondsSinceEpoch.toString()};
+      Future<String> abrufen(String pfad) async {
+        final url = Uri.parse('$basis/$pfad').replace(queryParameters: parameter);
+        final antwort = await client.get(url).timeout(const Duration(seconds: 30));
+        if (antwort.statusCode != 200) {
+          throw Exception('GitHub HTTP ${antwort.statusCode}: $pfad');
         }
+        return utf8.decode(antwort.bodyBytes);
       }
 
-      if (fehler.isNotEmpty) {
-        for (final eintrag in fehler) {
-          debugPrint('PREDIGTFINDER GITHUB FEHLER: $eintrag');
-        }
-      }
-
-      // Einzelne Dateifehler verhindern nicht das Speichern erfolgreicher Downloads.
-
+      final katalog = PredigtKatalog.fromJson(jsonDecode(await abrufen('predigten.json')));
       if (!mounted) return;
-
       setState(() {
-        predigtTexte.addAll(neueTexte);
-        videoDateinamen.addAll(neueVideos);
-
-        predigtDateien
-          ..clear()
-          ..addAll(predigtTexte.keys.toList()..sort());
-
-        status = '${neueTexte.length} GitHub-Predigten geladen';
+        githubSyncGesamt = katalog.videos.length;
+        githubSyncVerarbeitet = 0;
       });
 
-      await speicherePredigtenLokal();
-
-      await ladePredigtDatumsangaben();
-
-      debugPrint(
-        'PREDIGTFINDER GITHUB ERFOLG: '
-        '${neueTexte.length} Texte, ${fehler.length} Fehler',
+      final bestand = await katalog.ladeBestand(
+        lokaleRevision: _syncRevision,
+        lokaleTexte: Map.of(predigtTexte),
+        lokaleVideos: Map.of(videoDateinamen),
+        herunterladen: (name) => abrufen('texte/${Uri.encodeComponent(name)}'),
+        fortschritt: () {
+          if (mounted) setState(() => githubSyncVerarbeitet++);
+        },
       );
+      if (!mounted) return;
+      await _speicherePredigtBestand(bestand, katalog.videos, katalog.revision, true);
+      if (!mounted) return;
+      setState(() {
+        _syncRevision = katalog.revision;
+        _katalogAbgeglichen = true;
+        predigtTexte..clear()..addAll(bestand);
+        videoDateinamen..clear()..addAll(katalog.videos);
+        predigtDateien..clear()..addAll(bestand.keys.toList()..sort());
+        suchErgebnisse.removeWhere((name) => !bestand.containsKey(name));
+        suchTrefferzahlen.removeWhere((name, _) => !bestand.containsKey(name));
+        status = '${bestand.length} Predigten synchronisiert';
+      });
+      if (sucheAktiv && [suchfeld1, suchfeld2, suchfeld3]
+          .any((feld) => feld.text.trim().isNotEmpty)) {
+        suchePredigten();
+      }
+      await ladeVideoDirektlinks();
+      await ladeVideoDauern();
+      await ladePredigtDatumsangaben();
     } finally {
+      client.close();
       if (mounted) {
-        setState(() {
-          automatischeSynchronisierungAktiv = false;
-        });
-      } else {
-        automatischeSynchronisierungAktiv = false;
+        setState(() => automatischeSynchronisierungAktiv = false);
       }
     }
   }
@@ -1077,6 +1008,13 @@ class _OneDriveTestPageState extends State<OneDriveTestPage> {
       if (!mounted) return false;
 
       setState(() {
+        final revision = daten['syncRevision'];
+        _syncRevision = revision is int && revision >= 0 ? revision : 0;
+        _katalogAbgeglichen = daten['katalogAbgeglichen'] == true;
+        if (_katalogAbgeglichen) {
+          predigtTexte.clear();
+          videoDateinamen.clear();
+        }
         predigtTexte.addAll(Map<String, String>.from(texte));
 
         if (videos is Map) {
@@ -1431,45 +1369,54 @@ class _OneDriveTestPageState extends State<OneDriveTestPage> {
       setState(() {
         status = 'GitHub nicht erreichbar – gespeicherte Predigten verfügbar';
       });
+    } finally {
+      _startdatenBereit = true;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _startdatenBereit) {
+      unawaited(_pruefeAktualisierung());
+    }
+  }
+
+  Future<void> _pruefeAktualisierung() async {
+    if (!mounted ||
+        !_startdatenBereit ||
+        _aktualisierungAktiv ||
+        automatischeSynchronisierungAktiv ||
+        hintergrundErfassungAktiv ||
+        dateilisteWirdErfasst ||
+        videoAnsichtAnzeigen ||
+        videoWirdGeladen ||
+        predigtVorschauAnzeigen) {
+      return;
+    }
+    _aktualisierungAktiv = true;
+    try {
+      await pruefeGitHubKonfiguration();
+      if (!mounted) return;
+      await synchronisiereVonGitHub();
+    } catch (e) {
+      debugPrint('PREDIGTFINDER GITHUB AUTOSYNC FEHLER: $e');
+      if (mounted) {
+        setState(() {
+          status = 'GitHub-Abgleich fehlgeschlagen. Gespeicherte Predigten bleiben erhalten.';
+        });
+      }
+    } finally {
+      _aktualisierungAktiv = false;
     }
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(initialisiereStartdaten());
-    githubKonfigurationsTimer = Timer.periodic(const Duration(minutes: 30), (
-      _,
-    ) async {
-      if (!mounted) return;
-
-      if (automatischeSynchronisierungAktiv ||
-          hintergrundErfassungAktiv ||
-          dateilisteWirdErfasst ||
-          videoAnsichtAnzeigen ||
-          videoWirdGeladen ||
-          predigtVorschauAnzeigen) {
-        debugPrint(
-          'PREDIGTFINDER AUTOSYNC: '
-          '30-Minuten-Abgleich wegen aktiver Nutzung verschoben',
-        );
-        return;
-      }
-
-      await pruefeGitHubKonfiguration();
-
-      if (!mounted) return;
-
-      try {
-        await synchronisiereVonGitHub();
-      } catch (e) {
-        debugPrint('PREDIGTFINDER GITHUB AUTOSYNC FEHLER: $e');
-        if (mounted) {
-          setState(() {
-            status = 'GitHub-Abgleich fehlgeschlagen. Gespeicherte Predigten bleiben erhalten.';
-          });
-        }
-      }
+    githubKonfigurationsTimer = Timer.periodic(const Duration(minutes: 30), (_) {
+      unawaited(_pruefeAktualisierung());
     });
 
     videoController = WebViewController()
